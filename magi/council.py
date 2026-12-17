@@ -189,7 +189,7 @@ def format_decision(res: Result) -> str:
     return f"{decision_headline(res)}\n{tally}"
 
 
-_KIND_LABEL = {"codex": "Codex CLI", "agy": "Antigravity CLI", "ollama": "nida のローカル"}
+_KIND_LABEL = {"codex": "Codex CLI", "agy": "Antigravity CLI", "ollama": "ローカル"}
 
 
 REPO_URL = "https://github.com/QwerTayu/magi-system"
@@ -210,6 +210,12 @@ def usage(cfg: Config, guest: bool = False, owner: str = "持ち主") -> str:
         f"`{p.stem}`（{cfg.soul_text(p.stem)[0]}）" for p in sorted(cfg.souls_dir.glob("*.md"))
     )
     local = "・".join(f"`{m}`" for m in cfg.guests.allowed)
+    where = f"{cfg.host_name} のローカル" if cfg.host_name else "ローカル"
+
+    def kind(n: str) -> str:
+        k = cfg.models[n].kind
+        return where if k == "ollama" else _KIND_LABEL.get(k, k)
+
     lines = [
         "*MAGI の使い方*（`@MAGI --help` か `@MAGI -h` でこの説明）",
         f"• `@MAGI 質問`　既定の 3 人で答えます（{sages}）",
@@ -220,11 +226,11 @@ def usage(cfg: Config, guest: bool = False, owner: str = "持ち主") -> str:
     ]
     if cfg.guests.enabled:
         lines += [
-            f"• {owner}以外の人が使えるのは、nida のローカルの {local} だけです（公開チャンネルだけ。"
+            f"• {owner}以外の人が使えるのは、{where}の {local} だけです（公開チャンネルだけ。"
             f"1 つずつ順に答え、同じ人は {cfg.guests.cooldown_seconds // 60} 分に 1 回まで）",
         ]
     lines += ["", "*使えるモデル*"]
-    lines += [f"• `{n}`　{_KIND_LABEL.get(cfg.models[n].kind, cfg.models[n].kind)}（{cfg.models[n].model}）" for n in names]
+    lines += [f"• `{n}`　{kind(n)}（{cfg.models[n].model}）" for n in names]
     lines += ["", "*使える立場*", souls + ("" if guest else "。決まった名前のほかに、文章でも書けます")]
     lines += ["", f"コード: {REPO_URL}"]
     return "\n".join(lines)

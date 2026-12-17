@@ -50,6 +50,8 @@ CAS: 新入生の立場で
 
 ## nida での動かし方
 
+nida は作者のサーバーの名前です。自分で動かすときは、`nida` を自分のサーバーに読み替え、`magi.toml` の `host_name` も書き替えてください（使い方の返事に出ます。空にすると「ローカル」とだけ出ます）。返事の中の持ち主の名前は、置いた token の持ち主の Slack の表示名から読みます。
+
 Slack のアプリを新しく足さず、ワークスペースの共用アプリ「MCP Connect」（[YosukeIida/slack-mcp-oauth](https://github.com/YosukeIida/slack-mcp-oauth)）で受け取った自分の user token（`xoxp-`）を使います。そのため、MAGI の投稿とリアクションは自分の名前で出ます。
 
 1. token を保存する（`~/.secrets/slack-user-token` に、権限 600 で書かれる）: `ssh -t nida magi-system/scripts/save-token.sh`（`~/` を付けると Mac 側で展開されて見つからない）

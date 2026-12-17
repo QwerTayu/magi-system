@@ -1,6 +1,6 @@
 # magi-system の決まり
 
-Slack に自分が「@MAGI 〜」と書くと、3 つのモデルが立場ごとに意見を出し、多数決で判定する。nidavellir（`ssh nida`）で常駐させる。
+Slack に自分が「@MAGI 〜」と書くと、3 つのモデルが立場ごとに意見を出し、多数決で判定する。nidavellir（`ssh nida`）で常駐させる（nida は作者のサーバー。ほかの人が動かすときは、自分のサーバーに読み替え、`magi.toml` の `host_name` を替える）。
 
 ## 仕組み
 

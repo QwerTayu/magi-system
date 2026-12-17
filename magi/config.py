@@ -49,6 +49,7 @@ class Config:
     context_messages: int
     watch_channels: list[str]
     guests: Guests = Guests()
+    host_name: str = ""  # 使い方に出す、ローカルのモデルを動かすサーバーの名前
 
     def has_soul_file(self, ref: str) -> bool:
         return "/" not in ref and (self.souls_dir / f"{ref}.md").is_file()
@@ -114,6 +115,7 @@ def load(path: Path | None = None) -> Config:
         state_file=Path(slack.get("state_file", "~/.local/state/magi/state.json")).expanduser(),
         poll_seconds=slack.get("poll_seconds", 20),
         ollama_url=raw.get("ollama_url", "http://localhost:11434"),
+        host_name=raw.get("host_name", ""),
         context_messages=slack.get("context_messages", 30),
         watch_channels=slack.get("watch_channels", []),
         guests=guests,
