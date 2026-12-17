@@ -192,7 +192,10 @@ def format_decision(res: Result) -> str:
 _KIND_LABEL = {"codex": "Codex CLI", "agy": "Antigravity CLI", "ollama": "nida のローカル"}
 
 
-def usage(cfg: Config, guest: bool = False) -> str:
+REPO_URL = "https://github.com/QwerTayu/magi-system"
+
+
+def usage(cfg: Config, guest: bool = False, owner: str = "持ち主") -> str:
     """「@MAGI --help」への返事。guest なら、ほかの人が使えるものだけを見せる。"""
     if guest:
         defaults = list(cfg.guests.models)
@@ -206,20 +209,22 @@ def usage(cfg: Config, guest: bool = False) -> str:
     souls = "、".join(
         f"`{p.stem}`（{cfg.soul_text(p.stem)[0]}）" for p in sorted(cfg.souls_dir.glob("*.md"))
     )
+    local = "・".join(f"`{m}`" for m in cfg.guests.allowed)
     lines = [
-        "*MAGI の使い方*",
+        "*MAGI の使い方*（`@MAGI --help` か `@MAGI -h` でこの説明）",
         f"• `@MAGI 質問`　既定の 3 人で答えます（{sages}）",
         "• `@MAGI [a, b, c] 質問`　その回だけモデルを替えます（MELCHIOR・BALTHASAR・CASPER の順）",
         "• 2 行目から `MEL: 会計` のように書くと、その回だけ立場を替えます（`MEL`・`BAL`・`CAS`）",
         "• 「どちら」「どれ」などを含む質問は選択肢で、それ以外は可決・否決で判定します",
         "• スレッドの中で呼ぶと、そのスレッドの前の投稿も読みます",
     ]
-    if guest:
+    if cfg.guests.enabled:
         lines += [
-            f"• ほかの人の相談には、ローカルのモデルだけで答えます。1 つずつ順に答え、同じ人は"
-            f" {cfg.guests.cooldown_seconds // 60} 分に 1 回までです",
+            f"• {owner}以外の人が使えるのは、nida のローカルの {local} だけです（公開チャンネルだけ。"
+            f"1 つずつ順に答え、同じ人は {cfg.guests.cooldown_seconds // 60} 分に 1 回まで）",
         ]
     lines += ["", "*使えるモデル*"]
     lines += [f"• `{n}`　{_KIND_LABEL.get(cfg.models[n].kind, cfg.models[n].kind)}（{cfg.models[n].model}）" for n in names]
     lines += ["", "*使える立場*", souls + ("" if guest else "。決まった名前のほかに、文章でも書けます")]
+    lines += ["", f"コード: {REPO_URL}"]
     return "\n".join(lines)

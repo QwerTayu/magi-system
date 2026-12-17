@@ -159,7 +159,7 @@ class HandleTest(unittest.TestCase):
             daemon.handle(config.load(), slack, msg, guest=True)
         self.assertEqual(slack.log, [
             ("react", "eyes"),
-            ("post", "*MAGI の使い方*", False),
+            ("post", "*MAGI の使い方*（`@MAGI --help` か `@MAGI -h` でこの説明）", False),
             ("unreact", "eyes"),
             ("react", "white_check_mark"),
         ])
@@ -274,6 +274,15 @@ class UsageTest(unittest.TestCase):
         self.assertNotIn("`gemma`", theirs)
         self.assertIn("`qwen`", theirs)
         self.assertTrue(theirs.startswith("*"))  # MAGI 自身の投稿は * で始め、呼び出しと区別する
+
+    def test_usage_mentions_h_default_guests_and_repo(self):
+        from magi import council
+        cfg = config.load()
+        text = council.usage(cfg, owner="Alice")
+        self.assertIn("`@MAGI -h`", text)
+        self.assertIn("MELCHIOR: luna", text)  # 既定は luna（2026-12-17 に haiku から替えた）
+        self.assertIn("Alice以外の人が使えるのは、nida のローカルの `qwen` だけです", text)
+        self.assertIn(council.REPO_URL, text)
 
 
 class GuestConfigTest(unittest.TestCase):

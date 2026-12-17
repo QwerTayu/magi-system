@@ -132,7 +132,7 @@ def handle(cfg: Config, slack: Slack, msg: Message, guest: bool = False) -> None
     try:
         req = parse(msg.text)
         if req.help:
-            slack.post(msg.channel, msg.thread_ts, council.usage(cfg, guest))
+            slack.post(msg.channel, msg.thread_ts, council.usage(cfg, guest, _owner_name(slack)))
             slack.unreact(msg.channel, msg.ts, "eyes")
             slack.react(msg.channel, msg.ts, "white_check_mark")
             return
@@ -214,6 +214,14 @@ def is_public(slack: Slack, channel: str, cache: dict[str, bool]) -> bool:
             except SlackError:
                 cache[channel] = False  # 分からないところでは答えない
     return cache[channel]
+
+
+def _owner_name(slack: Slack) -> str:
+    """使い方に出す持ち主の名前（Slack の表示名）。"""
+    try:
+        return slack.user_name(slack.me())
+    except Exception:
+        return "持ち主"
 
 
 def _is_help(text: str) -> bool:
