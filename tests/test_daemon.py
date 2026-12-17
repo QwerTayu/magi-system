@@ -281,17 +281,15 @@ class UsageTest(unittest.TestCase):
         text = council.usage(cfg, owner="Alice")
         self.assertIn("`@MAGI -h`", text)
         self.assertIn("MELCHIOR: luna", text)  # 既定は luna（2026-12-17 に haiku から替えた）
-        self.assertIn("Alice以外の人が使えるのは、nida のローカルの `qwen` だけです", text)
-        self.assertIn("`qwen`　nida のローカル（", text)
+        self.assertIn("Alice以外の人が使えるのは、自分のサーバーのローカルの `qwen` だけです", text)
+        self.assertNotIn("nida", text)  # 自分で動かすときも、サーバーの名前は出さない（2026-12-17）
+        self.assertIn(council.REPO_URL, text)
 
-    def test_usage_without_host_name(self):
+    def test_usage_with_host_name(self):
         import dataclasses
         from magi import council
-        cfg = dataclasses.replace(config.load(), host_name="")
-        text = council.usage(cfg)
-        self.assertNotIn("nida", text)  # ほかの人のサーバーでは、nida と出さない
-        self.assertIn("`qwen`　ローカル（", text)
-        self.assertIn(council.REPO_URL, text)
+        cfg = dataclasses.replace(config.load(), host_name="mybox")
+        self.assertIn("`qwen`　mybox のローカル（", council.usage(cfg))  # 書いたときだけ名前を出す
 
 
 class GuestConfigTest(unittest.TestCase):
