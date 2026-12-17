@@ -161,8 +161,11 @@ def handle(cfg: Config, slack: Slack, msg: Message, guest: bool = False) -> None
     res = council.deliberate(cfg, req, thread_context(slack, msg, cfg.context_messages), on_opinion)
 
     # 3. 決議の箱に結果を入れた画像に差し替える。出せなければ表で出す
-    if not shown.replace(board.png(res), council.format_decision(res), final=True):
-        slack.post(msg.channel, msg.thread_ts, council.format_decision(res), council.decision_blocks(res))
+    decision = council.format_decision(res)
+    if guest:
+        decision = f"{_host_mention(slack)}{decision}"  # ほかの人が使ったことを、ホストに知らせる
+    if not shown.replace(board.png(res), decision, final=True):
+        slack.post(msg.channel, msg.thread_ts, decision, council.decision_blocks(res))
         shown.clear()
 
     # 4. 3 人の意見
@@ -215,6 +218,14 @@ def is_public(slack: Slack, channel: str, cache: dict[str, bool]) -> bool:
             except SlackError:
                 cache[channel] = False  # 分からないところでは答えない
     return cache[channel]
+
+
+def _host_mention(slack: Slack) -> str:
+    """ホスト（token の持ち主）あてのメンション。分からなければ空。"""
+    try:
+        return f"<@{slack.me()}> "
+    except Exception:
+        return ""
 
 
 def _owner_name(slack: Slack) -> str:

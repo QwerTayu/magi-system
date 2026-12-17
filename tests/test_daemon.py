@@ -118,7 +118,7 @@ class RecordingSlack:
 
 
 class HandleTest(unittest.TestCase):
-    def run_handle(self, slack):
+    def run_handle(self, slack, guest=False):
         from magi import council
         from magi.council import Opinion, Result
 
@@ -135,7 +135,7 @@ class HandleTest(unittest.TestCase):
             return res
 
         with mock.patch.object(council, "deliberate", fake_deliberate):
-            daemon.handle(config.load(), slack, msg)
+            daemon.handle(config.load(), slack, msg, guest=guest)
         return slack.log
 
     def test_flow(self):
@@ -172,6 +172,19 @@ class HandleTest(unittest.TestCase):
             ("unreact", "eyes"),
             ("react", "white_check_mark"),
         ])
+
+    def test_guest_decision_mentions_host(self):
+        # ほかの人が使ったときに、ホストへ知らせが届くようにする（2026-12-17）
+        slack = RecordingSlack()
+        slack.me = lambda: "UHOST"
+        log = self.run_handle(slack, guest=True)
+        self.assertIn(("upload", "magi-209.png", "<@UHOST> *MAGI 判定: 可決*（2 対 1）"), log)
+
+    def test_own_decision_has_no_mention(self):
+        slack = RecordingSlack()
+        slack.me = lambda: "UHOST"
+        log = self.run_handle(slack)
+        self.assertIn(("upload", "magi-209.png", "*MAGI 判定: 可決*（2 対 1）"), log)
 
     def test_falls_back_to_table(self):
         log = self.run_handle(RecordingSlack(fail_result_upload=True))
