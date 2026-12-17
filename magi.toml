@@ -1,7 +1,7 @@
 # MAGI の設定。Slack で [a, b, c] と書くと、ここの [models] の名前から 3 つを選べる。
 
 ollama_url = "http://localhost:11434"
-# host_name = "nida"  # 使い方に出すサーバーの名前。書かなければ「自分のサーバー」と出す
+# host_name = "nida"  # 使い方に出すサーバーの名前。書かなければ「（token の持ち主の表示名）のサーバー」と出す
 souls_dir = "souls"
 
 # 使えるモデル。kind は codex / agy / ollama。timeout は秒。

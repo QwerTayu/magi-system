@@ -281,7 +281,7 @@ class UsageTest(unittest.TestCase):
         text = council.usage(cfg, owner="Alice")
         self.assertIn("`@MAGI -h`", text)
         self.assertIn("MELCHIOR: luna", text)  # 既定は luna（2026-12-17 に haiku から替えた）
-        self.assertIn("Alice以外の人が使えるのは、自分のサーバーのローカルの `qwen` だけです", text)
+        self.assertIn("Alice以外の人が使えるのは、Aliceのサーバーのローカルの `qwen` だけです", text)
         self.assertNotIn("nida", text)  # 自分で動かすときも、サーバーの名前は出さない（2026-12-17）
         self.assertIn(council.REPO_URL, text)
 

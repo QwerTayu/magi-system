@@ -210,7 +210,7 @@ def usage(cfg: Config, guest: bool = False, owner: str = "持ち主") -> str:
         f"`{p.stem}`（{cfg.soul_text(p.stem)[0]}）" for p in sorted(cfg.souls_dir.glob("*.md"))
     )
     local = "・".join(f"`{m}`" for m in cfg.guests.allowed)
-    where = f"{cfg.host_name} のローカル" if cfg.host_name else "自分のサーバーのローカル"
+    where = f"{cfg.host_name} のローカル" if cfg.host_name else f"{owner}のサーバーのローカル"
 
     def kind(n: str) -> str:
         k = cfg.models[n].kind
