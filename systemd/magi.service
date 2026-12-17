@@ -1,0 +1,17 @@
+[Unit]
+Description=MAGI (Slack council of three models)
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/magi-system
+# codex・agy・uv は ~/.local/bin にある
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/.local/bin/uv run --no-project --with pillow python -m magi run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

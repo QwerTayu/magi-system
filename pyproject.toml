@@ -1,0 +1,6 @@
+[project]
+name = "magi-system"
+version = "0.1.0"
+description = "Slack で 3 つのモデルに意見を出させ、多数決を取る"
+requires-python = ">=3.11"
+dependencies = []

@@ -1,0 +1,66 @@
+# MAGI の設定。Slack で [a, b, c] と書くと、ここの [models] の名前から 3 つを選べる。
+
+ollama_url = "http://localhost:11434"
+souls_dir = "souls"
+
+# 使えるモデル。kind は codex / agy / ollama。timeout は秒。
+[models.luna]
+kind = "codex"
+model = "gpt-6-luna"
+
+[models.sol]
+kind = "codex"
+model = "gpt-6.2-sol"
+
+[models.gemini]
+kind = "agy"
+model = "gemini-4-hydrogen-low"  # 3 系統の low で同じ質問を測り、いちばん速かった（2026-12-17、8.9 秒）
+
+[models.gemma]
+kind = "ollama"
+model = "huihui_ai/gemma-4-abliterated:26b"
+timeout = 300  # 読み込みに 40 秒ほどかかることがある
+
+[models.qwen]
+kind = "ollama"
+model = "qwen3:30b-a3b-instruct-2507-q4_K_M"  # MoE で、動く部分は 3B ほど。ほかの人の相談はこのモデルだけ（3 人分で 3 分 24 秒、2026-12-17）
+timeout = 300
+
+[models.glm]
+kind = "ollama"
+model = "glm-4.7-flash:q4_K_M"  # 30B 級の MoE。自分の相談だけで使う
+timeout = 300
+
+# 既定の 3 人。順番が MELCHIOR・BALTHASAR・CASPER の番号（1〜3）になる。
+# soul は souls/ のファイル名（拡張子なし）。
+[[sages]]
+name = "MELCHIOR"
+model = "luna"
+soul = "melchior"
+
+[[sages]]
+name = "BALTHASAR"
+model = "gemini"
+soul = "balthasar"
+
+[[sages]]
+name = "CASPER"
+model = "gemma"
+soul = "casper"
+
+# 自分以外の人の「@MAGI」。公開チャンネルの投稿にだけ、ローカルのモデルで答える
+# （DM・グループ DM・プライベートチャンネルでは答えない）。立場は souls/ のファイル名だけを受け付ける。
+[guests]
+enabled = true
+models = ["qwen", "qwen", "qwen"]  # ローカルのモデルは 1 つずつ動くので、同じモデルにして読み込みを 1 回で済ませる
+allowed = ["qwen"]  # gemma は abliterated 版なので、他の人には使わない
+cooldown_seconds = 180
+max_waiting = 5
+
+[slack]
+token_file = "~/.secrets/slack-user-token"
+state_file = "~/.local/state/magi/state.json"
+poll_seconds = 20
+context_messages = 30  # スレッドの中で呼んだとき、前の投稿を何件まで渡すか
+# assistant.search.context が使えないときだけ、ここに並べたチャンネルの履歴を読む（C から始まる ID）
+watch_channels = []

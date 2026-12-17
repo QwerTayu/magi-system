@@ -1,0 +1,314 @@
+"""Slack を一定の間隔で見に行き、「@MAGI 〜」の投稿に答える。
+
+自分の投稿には、すべてのモデルで、見つけたその場で答える。
+ほかの人の投稿には、公開チャンネルのものだけに、ローカルのモデルで、1 つずつ順に答える。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import queue
+import re
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import council, image
+from .config import Config
+from .request import Request, RequestError, is_trigger, parse
+from .slack import Slack, SlackError
+
+log = logging.getLogger("magi")
+
+_THREAD_TS = re.compile(r"[?&]thread_ts=(\d+\.\d+)")
+
+
+@dataclass
+class Message:
+    channel: str
+    ts: str
+    thread_ts: str  # スレッドの親の ts。親そのものなら ts と同じ
+    text: str
+    user: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.channel}:{self.ts}"
+
+
+class State:
+    """どこまで見たかと、答えた投稿を覚えておく。"""
+
+    def __init__(self, path: Path):
+        self.path = path
+        if path.is_file():
+            raw = json.loads(path.read_text())
+        else:
+            raw = {"since": time.time(), "done": []}  # 初めて動かした時より前の投稿には答えない
+        self.since: float = raw["since"]
+        self.done: list[str] = raw["done"]
+
+    def mark(self, key: str) -> None:
+        self.done = (self.done + [key])[-500:]
+        self.save()
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"since": self.since, "done": self.done}))
+        tmp.replace(self.path)
+
+
+def search_mine(slack: Slack, me: str) -> list[Message]:
+    """検索で、MAGI を含む投稿を新しい順に取る。自分の投稿かどうかは呼ぶ側で見る。
+
+    MCP Connect の token は search:read.public などの細かいスコープなので、
+    search.messages ではなく assistant.search.context を使う（2026-12-17 に確かめた）。
+    """
+    r = slack.call(
+        "assistant.search.context",
+        query="MAGI",
+        content_types="messages",
+        channel_types="public_channel,private_channel,mpim,im",
+        sort="timestamp",
+        sort_dir="desc",
+        limit=20,
+    )
+    out = []
+    for m in r.get("results", {}).get("messages", []):
+        t = _THREAD_TS.search(m.get("permalink", ""))
+        out.append(
+            Message(
+                channel=m["channel_id"],
+                ts=m["message_ts"],
+                thread_ts=t.group(1) if t else m["message_ts"],
+                text=m.get("content", ""),
+                user=m.get("author_user_id", ""),
+            )
+        )
+    return out
+
+
+def history_mine(slack: Slack, me: str, channels: list[str], since: float) -> list[Message]:
+    """検索が使えないときの代わり。決めたチャンネルの履歴とスレッドを読む。"""
+    out = []
+    for ch in channels:
+        r = slack.call("conversations.history", channel=ch, oldest=f"{since:.6f}", limit=100)
+        for m in r.get("messages", []):
+            out.append(Message(ch, m["ts"], m.get("thread_ts", m["ts"]), m.get("text", ""), m.get("user", "")))
+            if m.get("reply_count") and float(m.get("latest_reply", 0)) > since:
+                rr = slack.call("conversations.replies", channel=ch, ts=m["ts"], oldest=f"{since:.6f}", limit=200)
+                for x in rr.get("messages", [])[1:]:
+                    out.append(Message(ch, x["ts"], m["ts"], x.get("text", ""), x.get("user", "")))
+    return out
+
+
+def thread_context(slack: Slack, msg: Message, limit: int) -> str:
+    if msg.thread_ts == msg.ts:
+        return ""
+    r = slack.call("conversations.replies", channel=msg.channel, ts=msg.thread_ts, limit=200)
+    before = [m for m in r.get("messages", []) if float(m["ts"]) < float(msg.ts)][-limit:]
+    return "\n".join(f"{slack.user_name(m.get('user', '?'))}: {m.get('text', '')}" for m in before)
+
+
+def for_guest(cfg: Config, req: Request) -> Request:
+    """ほかの人の相談を、ローカルのモデルと souls/ の立場だけに絞る。"""
+    g = cfg.guests
+    if req.models is None:
+        req.models = list(g.models)
+    elif any(m not in g.allowed for m in req.models):
+        raise RequestError(f"ほかの人の相談で使えるモデルは {', '.join(g.allowed)} だけです")
+    bad = [v for v in req.souls.values() if not cfg.has_soul_file(v)]
+    if bad:
+        names = ", ".join(sorted(p.stem for p in cfg.souls_dir.glob("*.md")))
+        raise RequestError(f"ほかの人の相談では、立場は決まった名前（{names}）だけ使えます")
+    return req
+
+
+def handle(cfg: Config, slack: Slack, msg: Message, guest: bool = False) -> None:
+    slack.react(msg.channel, msg.ts, "eyes")
+    try:
+        req = parse(msg.text)
+        if req.help:
+            slack.post(msg.channel, msg.thread_ts, council.usage(cfg, guest))
+            slack.unreact(msg.channel, msg.ts, "eyes")
+            slack.react(msg.channel, msg.ts, "white_check_mark")
+            return
+        if guest:
+            req = for_guest(cfg, req)
+        plan = council.resolve(cfg, req)  # モデル名の誤りを、考え始める前に返す
+    except RequestError as e:
+        slack.post(msg.channel, msg.thread_ts, f"*MAGI*: 受け付けられません。{e}")
+        slack.unreact(msg.channel, msg.ts, "eyes")
+        return
+
+    code = case_code(msg.ts)
+    sages = [(s.name, s.number, m.name) for s, m, _, _ in plan]
+    board = image.Board(code, req.question, council.is_choice(req.question), sages, local=guest)
+    shown = Shown(slack, msg, code)
+
+    # 1. 審議中の画像
+    shown.replace(board.png(), "*MAGI*: 審議中")
+
+    # 2. 1 人の判定が出るたびに、その人のパネルだけ色を付けた画像に差し替える
+    def on_opinion(op):
+        board.add(op)
+        shown.replace(board.png(), f"*MAGI*: 審議中（{len(board.done)}/3）")
+
+    res = council.deliberate(cfg, req, thread_context(slack, msg, cfg.context_messages), on_opinion)
+
+    # 3. 決議の箱に結果を入れた画像に差し替える。出せなければ表で出す
+    if not shown.replace(board.png(res), council.format_decision(res), final=True):
+        slack.post(msg.channel, msg.thread_ts, council.format_decision(res), council.decision_blocks(res))
+        shown.clear()
+
+    # 4. 3 人の意見
+    for op in res.opinions:
+        slack.post(msg.channel, msg.thread_ts, council.format_opinion(op))
+    slack.unreact(msg.channel, msg.ts, "eyes")
+    slack.react(msg.channel, msg.ts, "white_check_mark")
+
+
+class Shown:
+    """スレッドに今出ている判定の画像。新しい画像を出してから、前の画像を消す。"""
+
+    def __init__(self, slack: Slack, msg: Message, code: str):
+        self.slack, self.msg, self.code = slack, msg, code
+        self.file_id: str | None = None
+        self.count = 0
+
+    def replace(self, png: bytes, comment: str, final: bool = False) -> bool:
+        self.count += 1
+        name = f"magi-{self.code}.png" if final else f"magi-{self.code}-{self.count}.png"
+        try:
+            new = self.slack.upload(self.msg.channel, self.msg.thread_ts, name, png, comment)
+        except Exception:
+            log.exception("画像を出せませんでした: %s", name)
+            return False
+        self.clear()
+        self.file_id = new
+        return True
+
+    def clear(self) -> None:
+        if self.file_id:
+            self.slack.delete_file(self.file_id)
+            self.file_id = None
+
+
+def case_code(ts: str) -> str:
+    """画像の CODE に出す 3 桁の番号。投稿の時刻から作る。"""
+    return f"{int(ts.replace('.', '')) % 1000:03d}"
+
+
+def is_public(slack: Slack, channel: str, cache: dict[str, bool]) -> bool:
+    """公開チャンネルなら True。DM・グループ DM・プライベートチャンネルは False。"""
+    if channel not in cache:
+        if channel[:1] in ("D", "G"):
+            cache[channel] = False
+        else:
+            try:
+                c = slack.call("conversations.info", channel=channel)["channel"]
+                cache[channel] = not (c.get("is_im") or c.get("is_mpim") or c.get("is_private"))
+            except SlackError:
+                cache[channel] = False  # 分からないところでは答えない
+    return cache[channel]
+
+
+def _is_help(text: str) -> bool:
+    try:
+        return parse(text).help
+    except RequestError:
+        return False
+
+
+class GuestLine:
+    """ほかの人の相談の待ち行列。1 つずつ順に答える。"""
+
+    def __init__(self, cfg: Config, slack: Slack):
+        self.cfg, self.slack = cfg, slack
+        self.q: queue.Queue[Message] = queue.Queue()
+        self.last: dict[str, float] = {}  # 人 -> 最後に受け付けた時刻
+        self.public: dict[str, bool] = {}
+
+    def offer(self, msg: Message, now: float) -> bool:
+        """受け付けたら True。断ったら、呼び出しの投稿にリアクションだけ付けて False。"""
+        g = self.cfg.guests
+        if not is_public(self.slack, msg.channel, self.public):
+            return False  # DM などでは、何も返さない
+        if _is_help(msg.text):  # 使い方は、回数に数えず、待ちにも並ばせずにその場で返す
+            handle(self.cfg, self.slack, msg, guest=True)
+            return True
+        if now - self.last.get(msg.user, -1e9) < g.cooldown_seconds or self.q.qsize() >= g.max_waiting:
+            self.slack.react(msg.channel, msg.ts, "no_entry_sign")
+            return False
+        self.last[msg.user] = now
+        self.slack.react(msg.channel, msg.ts, "hourglass_flowing_sand")
+        self.q.put(msg)
+        return True
+
+    def work_one(self) -> None:
+        msg = self.q.get()
+        try:
+            self.slack.unreact(msg.channel, msg.ts, "hourglass_flowing_sand")
+            handle(self.cfg, self.slack, msg, guest=True)
+        except Exception:
+            log.exception("答えられませんでした: %s", msg.key)
+
+    def start(self) -> None:
+        def loop():
+            while True:
+                self.work_one()
+
+        threading.Thread(target=loop, name="guests", daemon=True).start()
+
+
+def poll_once(cfg: Config, slack: Slack, me: str, state: State, use_search: bool,
+              guests: GuestLine | None = None) -> bool:
+    """1 回見に行く。検索が使えなくなったら False を返す。"""
+    try:
+        found = search_mine(slack, me) if use_search else history_mine(slack, me, cfg.watch_channels, state.since)
+    except SlackError as e:
+        if use_search and e.error in ("missing_scope", "not_allowed_token_type", "not_authed"):
+            log.warning("assistant.search.context が使えません（%s）。watch_channels の履歴を読みます", e.error)
+            return False
+        raise
+    for msg in sorted(found, key=lambda m: float(m.ts)):
+        if float(msg.ts) <= state.since or msg.key in state.done or not is_trigger(msg.text):
+            continue
+        if msg.user == me:
+            log.info("相談を受けました: %s", msg.key)
+            state.mark(msg.key)  # 途中で落ちても二重に答えないよう、先に覚える
+            try:
+                handle(cfg, slack, msg)
+            except Exception:
+                log.exception("答えられませんでした: %s", msg.key)
+        elif guests is not None and msg.user:
+            state.mark(msg.key)  # 断った投稿も、二度は見ない
+            if guests.offer(msg, time.time()):
+                log.info("ほかの人の相談を受けました: %s（%s）", msg.key, msg.user)
+    return True
+
+
+def run(cfg: Config) -> None:
+    slack = Slack(cfg.token_file)
+    me = slack.me()
+    state = State(cfg.state_file)
+    state.save()
+    use_search = True
+    guests = None
+    if cfg.guests.enabled:
+        guests = GuestLine(cfg, slack)
+        guests.start()
+    log.info("動き始めました（自分: %s、%s 秒ごと、ほかの人: %s）", me, cfg.poll_seconds,
+             "ローカルのモデルで答える" if guests else "答えない")
+    while True:
+        try:
+            if not poll_once(cfg, slack, me, state, use_search, guests):
+                use_search = False
+                if not cfg.watch_channels:
+                    log.error("watch_channels が空なので、見に行く先がありません")
+        except Exception:
+            log.exception("見に行けませんでした")
+        time.sleep(cfg.poll_seconds)
