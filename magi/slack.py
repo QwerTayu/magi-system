@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -95,6 +96,53 @@ class Slack:
             initial_comment=comment,
         )
         return r["file_id"]
+
+    def upload_hidden(self, filename: str, data: bytes) -> str:
+        """チャンネルに出さずにアップロードし、ファイルの ID を返す。投稿の画像の部品から指して使う。"""
+        r = self.call("files.getUploadURLExternal", filename=filename, length=len(data))
+        req = urllib.request.Request(r["upload_url"], data=data, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            if resp.status != 200:
+                raise SlackError("upload", f"HTTP {resp.status}")
+        self.call("files.completeUploadExternal", files=json.dumps([{"id": r["file_id"], "title": filename}]))
+        return r["file_id"]
+
+    def _image_blocks(self, text: str, file_id: str) -> str:
+        return json.dumps([
+            {"type": "section", "text": {"type": "mrkdwn", "text": text}},
+            {"type": "image", "slack_file": {"id": file_id}, "alt_text": "MAGI"},
+        ], ensure_ascii=False)
+
+    def _retry_blocks(self, method: str, **params) -> dict:
+        """アップロードした直後の画像は、処理が終わるまで invalid_blocks になるので、少し待って送り直す。"""
+        for i in range(8):
+            try:
+                return self.call(method, **params)
+            except SlackError as e:
+                if e.error != "invalid_blocks" or i == 7:
+                    raise
+                time.sleep(2)
+        raise AssertionError("ここには来ない")
+
+    def post_image(self, channel: str, thread_ts: str, text: str, file_id: str) -> str:
+        """画像を載せた投稿を出し、その ts を返す。"""
+        text = self.prefix + text
+        r = self._retry_blocks("chat.postMessage", channel=channel, thread_ts=thread_ts, text=text,
+                               blocks=self._image_blocks(text, file_id))
+        return r["ts"]
+
+    def update_image(self, channel: str, ts: str, text: str, file_id: str) -> None:
+        """画像を載せた投稿を、別の画像と文に書き替える。編集では新しい通知は出ない。"""
+        text = self.prefix + text
+        self._retry_blocks("chat.update", channel=channel, ts=ts, text=text,
+                           blocks=self._image_blocks(text, file_id))
+
+    def remove_file(self, file_id: str) -> None:
+        """ファイルだけを消す（それを指していた投稿は消さない）。"""
+        try:
+            self.call("files.delete", file=file_id)
+        except SlackError:
+            pass
 
     def delete_file(self, file_id: str) -> None:
         """ファイルと、それを共有した投稿（添えた文ごと）を消す。"""

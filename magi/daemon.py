@@ -148,57 +148,60 @@ def handle(cfg: Config, slack: Slack, msg: Message, guest: bool = False) -> None
     code = case_code(msg.ts)
     sages = [(s.name, s.number, m.name) for s, m, _, _ in plan]
     board = image.Board(code, req.question, council.is_choice(req.question), sages, local=guest)
-    shown = Shown(slack, msg, code)
+    panel = Panel(slack, msg, code)
 
-    # 1. 審議中の画像
-    shown.replace(board.png(), "*MAGI*: 審議中")
+    # 1. 審議中の画像を載せた投稿を 1 つ出す（通知はここで 1 回）
+    panel.show(board.png(), "*MAGI*: 審議中")
 
-    # 2. 1 人の判定が出るたびに、その人のパネルだけ色を付けた画像に差し替える
+    # 2. 1 人の判定が出るたびに、同じ投稿を書き替える（編集なので通知は出ない）
     def on_opinion(op):
         board.add(op)
-        shown.replace(board.png(), f"*MAGI*: 審議中（{len(board.done)}/3）")
+        panel.show(board.png(), f"*MAGI*: 審議中（{len(board.done)}/3）")
 
     res = council.deliberate(cfg, req, thread_context(slack, msg, cfg.context_messages), on_opinion)
 
-    # 3. 決議の箱に結果を入れた画像に差し替える。出せなければ表で出す
-    decision = council.format_decision(res)
-    if guest:
-        decision = f"{_host_mention(slack)}{decision}"  # ほかの人が使ったことを、ホストに知らせる
-    if not shown.replace(board.png(res), decision, final=True):
-        slack.post(msg.channel, msg.thread_ts, decision, council.decision_blocks(res))
-        shown.clear()
+    # 3. 同じ投稿を、決議の箱に結果を入れた画像に書き替える。できなければ表で出す
+    if not panel.show(board.png(res), council.format_decision(res), final=True):
+        slack.post(msg.channel, msg.thread_ts, council.format_decision(res), council.decision_blocks(res))
 
-    # 4. 3 人の意見
-    for op in res.opinions:
-        slack.post(msg.channel, msg.thread_ts, council.format_opinion(op))
+    # 4. 判定の 1 行と 3 人の意見を、1 つの投稿にまとめる（通知は 2 回目）。
+    #    ほかの人の相談では、ここでホストに知らせる（編集で足したメンションは通知されないため）
+    head = council.decision_headline(res)
+    if guest:
+        head = f"{_host_mention(slack)}{head}"
+    slack.post(msg.channel, msg.thread_ts, "\n\n".join([head] + [council.format_opinion(op) for op in res.opinions]))
     slack.unreact(msg.channel, msg.ts, "eyes")
     slack.react(msg.channel, msg.ts, "white_check_mark")
 
 
-class Shown:
-    """スレッドに今出ている判定の画像。新しい画像を出してから、前の画像を消す。"""
+class Panel:
+    """スレッドに出す判定の画像の投稿。1 つの投稿を、画像を替えながら書き替えていく。"""
 
     def __init__(self, slack: Slack, msg: Message, code: str):
         self.slack, self.msg, self.code = slack, msg, code
+        self.ts: str | None = None
         self.file_id: str | None = None
         self.count = 0
 
-    def replace(self, png: bytes, comment: str, final: bool = False) -> bool:
+    def show(self, png: bytes, text: str, final: bool = False) -> bool:
         self.count += 1
         name = f"magi-{self.code}.png" if final else f"magi-{self.code}-{self.count}.png"
+        fid = None
         try:
-            new = self.slack.upload(self.msg.channel, self.msg.thread_ts, name, png, comment)
+            fid = self.slack.upload_hidden(name, png)
+            if self.ts is None:
+                self.ts = self.slack.post_image(self.msg.channel, self.msg.thread_ts, text, fid)
+            else:
+                self.slack.update_image(self.msg.channel, self.ts, text, fid)
         except Exception:
             log.exception("画像を出せませんでした: %s", name)
+            if fid:
+                self.slack.remove_file(fid)
             return False
-        self.clear()
-        self.file_id = new
+        old, self.file_id = self.file_id, fid
+        if old:
+            self.slack.remove_file(old)  # 差し替える前の画像は、ファイルだけを消す
         return True
-
-    def clear(self) -> None:
-        if self.file_id:
-            self.slack.delete_file(self.file_id)
-            self.file_id = None
 
 
 def case_code(ts: str) -> str:

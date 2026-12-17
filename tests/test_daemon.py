@@ -90,9 +90,9 @@ class PollTest(unittest.TestCase):
 
 
 class RecordingSlack:
-    def __init__(self, fail_result_upload=False):
+    def __init__(self, fail_final_image=False):
         self.log = []
-        self.fail_result_upload = fail_result_upload
+        self.fail_final_image = fail_final_image
 
     def react(self, ch, ts, name):
         self.log.append(("react", name))
@@ -102,16 +102,24 @@ class RecordingSlack:
 
     def post(self, ch, thread, text, blocks=None):
         self.log.append(("post", text.splitlines()[0], bool(blocks)))
+        self.last_post = text
         return "9.0"
 
-    def upload(self, ch, thread, filename, data, comment):
-        if self.fail_result_upload and filename == "magi-209.png":
+    def upload_hidden(self, filename, data):
+        if self.fail_final_image and filename == "magi-209.png":
             raise RuntimeError("upload failed")
-        self.log.append(("upload", filename, comment.splitlines()[0]))
+        self.log.append(("upload", filename))
         return f"F-{filename}"
 
-    def delete_file(self, file_id):
-        self.log.append(("delete", file_id))
+    def post_image(self, ch, thread, text, file_id):
+        self.log.append(("post_image", text, file_id))
+        return "5.0"
+
+    def update_image(self, ch, ts, text, file_id):
+        self.log.append(("update", ts, text, file_id))
+
+    def remove_file(self, file_id):
+        self.log.append(("remove", file_id))
 
     def call(self, method, **params):
         return {"messages": []}
@@ -139,26 +147,53 @@ class HandleTest(unittest.TestCase):
         return slack.log
 
     def test_flow(self):
+        # 通知を減らすため、画像は 1 つの投稿を書き替えていく（2026-12-17）
         log = self.run_handle(RecordingSlack())
         self.assertEqual(log, [
             ("react", "eyes"),
-            ("upload", "magi-209-1.png", "*MAGI*: 審議中"),
-            # 判定が出るたびに、新しい画像を出してから前の画像を消す
-            ("upload", "magi-209-2.png", "*MAGI*: 審議中（1/3）"),
-            ("delete", "F-magi-209-1.png"),
-            ("upload", "magi-209-3.png", "*MAGI*: 審議中（2/3）"),
-            ("delete", "F-magi-209-2.png"),
-            ("upload", "magi-209-4.png", "*MAGI*: 審議中（3/3）"),
-            ("delete", "F-magi-209-3.png"),
-            # 結果の画像のあとに、3 人の意見
-            ("upload", "magi-209.png", "*MAGI 判定: 可決*（2 対 1）"),
-            ("delete", "F-magi-209-4.png"),
-            ("post", "*MELCHIOR・1*　luna／科学者", False),
-            ("post", "*BALTHASAR・2*　gemini／母", False),
-            ("post", "*CASPER・3*　gemma／女", False),
+            ("upload", "magi-209-1.png"),
+            ("post_image", "*MAGI*: 審議中", "F-magi-209-1.png"),  # 新しい投稿はここだけ
+            ("upload", "magi-209-2.png"),
+            ("update", "5.0", "*MAGI*: 審議中（1/3）", "F-magi-209-2.png"),
+            ("remove", "F-magi-209-1.png"),  # 前の画像はファイルだけ消す
+            ("upload", "magi-209-3.png"),
+            ("update", "5.0", "*MAGI*: 審議中（2/3）", "F-magi-209-3.png"),
+            ("remove", "F-magi-209-2.png"),
+            ("upload", "magi-209-4.png"),
+            ("update", "5.0", "*MAGI*: 審議中（3/3）", "F-magi-209-4.png"),
+            ("remove", "F-magi-209-3.png"),
+            ("upload", "magi-209.png"),
+            ("update", "5.0", "*MAGI 判定: 可決*（2 対 1）\nMELCHIOR: 可決　BALTHASAR: 可決　CASPER: 否決", "F-magi-209.png"),
+            ("remove", "F-magi-209-4.png"),
+            ("post", "*MAGI 判定: 可決*（2 対 1）", False),  # 判定と 3 人の意見を 1 つの投稿に
             ("unreact", "eyes"),
             ("react", "white_check_mark"),
         ])
+
+    def test_opinions_in_one_post(self):
+        slack = RecordingSlack()
+        self.run_handle(slack)
+        for head in ("*MELCHIOR・1*", "*BALTHASAR・2*", "*CASPER・3*"):
+            self.assertIn(head, slack.last_post)
+
+    def test_guest_mention_on_new_post(self):
+        # 編集で足したメンションは通知されないので、新しく出す意見の投稿の頭に付ける
+        slack = RecordingSlack()
+        slack.me = lambda: "UHOST"
+        log = self.run_handle(slack, guest=True)
+        self.assertIn(("post", "<@UHOST> *MAGI 判定: 可決*（2 対 1）", False), log)
+        self.assertFalse(any("UHOST" in str(x) for x in log if x[0] in ("post_image", "update")))
+
+    def test_own_has_no_mention(self):
+        slack = RecordingSlack()
+        slack.me = lambda: "UHOST"
+        log = self.run_handle(slack)
+        self.assertFalse(any("UHOST" in str(x) for x in log))
+
+    def test_falls_back_to_table(self):
+        log = self.run_handle(RecordingSlack(fail_final_image=True))
+        i = log.index(("post", "*MAGI 判定: 可決*（2 対 1）", True))
+        self.assertEqual(log[i + 1], ("post", "*MAGI 判定: 可決*（2 対 1）", False))  # そのあとに意見の投稿
 
     def test_help_posts_usage_without_deliberating(self):
         from magi import council
@@ -172,25 +207,6 @@ class HandleTest(unittest.TestCase):
             ("unreact", "eyes"),
             ("react", "white_check_mark"),
         ])
-
-    def test_guest_decision_mentions_host(self):
-        # ほかの人が使ったときに、ホストへ知らせが届くようにする（2026-12-17）
-        slack = RecordingSlack()
-        slack.me = lambda: "UHOST"
-        log = self.run_handle(slack, guest=True)
-        self.assertIn(("upload", "magi-209.png", "<@UHOST> *MAGI 判定: 可決*（2 対 1）"), log)
-
-    def test_own_decision_has_no_mention(self):
-        slack = RecordingSlack()
-        slack.me = lambda: "UHOST"
-        log = self.run_handle(slack)
-        self.assertIn(("upload", "magi-209.png", "*MAGI 判定: 可決*（2 対 1）"), log)
-
-    def test_falls_back_to_table(self):
-        log = self.run_handle(RecordingSlack(fail_result_upload=True))
-        i = log.index(("post", "*MAGI 判定: 可決*（2 対 1）", True))
-        self.assertEqual(log[i + 1], ("delete", "F-magi-209-4.png"))  # 途中の画像は残さない
-        self.assertEqual(log[i + 2][0:2], ("post", "*MELCHIOR・1*　luna／科学者"))
 
 
 class GuestSlack:

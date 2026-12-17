@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest import mock
 
 from magi import council
 from magi.slack import Slack, SlackError
@@ -44,6 +45,39 @@ class PrefixTest(unittest.TestCase):
     def test_prefixed_posts_are_not_triggers(self):
         from magi.request import is_trigger
         self.assertFalse(is_trigger(":magi: <@U1> *MAGI 判定: 可決*"))
+
+
+class ImagePostTest(unittest.TestCase):
+    def test_retries_while_image_is_processing(self):
+        # アップロードした直後の画像を指すと invalid_blocks になった（2026-12-17）
+        class S(Slack):
+            def __init__(self):
+                self.calls, self.prefix = [], ":magi: "
+
+            def call(self, method, **params):
+                self.calls.append(method)
+                if len(self.calls) == 1:
+                    raise SlackError(method, "invalid_blocks")
+                return {"ok": True, "ts": "7.0"}
+
+        s = S()
+        with mock.patch("magi.slack.time.sleep"):
+            self.assertEqual(s.post_image("C1", "1.0", "*MAGI*: 審議中", "F1"), "7.0")
+        self.assertEqual(s.calls, ["chat.postMessage", "chat.postMessage"])
+
+    def test_remove_file_does_not_delete_posts(self):
+        calls = []
+
+        class S(Slack):
+            def __init__(self):
+                pass
+
+            def call(self, method, **params):
+                calls.append(method)
+                return {"ok": True}
+
+        S().remove_file("F1")
+        self.assertEqual(calls, ["files.delete"])  # 画像を指している投稿は消さない
 
 
 class DeleteFileTest(unittest.TestCase):
