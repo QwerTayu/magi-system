@@ -75,6 +75,15 @@ class PollTest(unittest.TestCase):
         ])
         self.assertEqual(handled, ["1797000010.000000"])
 
+    def test_owner_requests_do_not_block_polling(self):
+        # 相談が動いているあいだに次の @MAGI を書いても、見回りが止まって見つけられなかった（2026-12-17）
+        submitted = []
+        pool = mock.Mock(submit=lambda fn, cfg, slack, msg: submitted.append(msg.ts))
+        with mock.patch.object(daemon, "handle", side_effect=AssertionError("その場では答えない")):
+            daemon.poll_once(self.cfg, FakeSlack([match("1797000010.000000"), match("1797000011.000000")]),
+                             "UME", self.state, True, None, pool)
+        self.assertEqual(submitted, ["1797000010.000000", "1797000011.000000"])
+
     def test_answers_once(self):
         self.assertEqual(self.poll([match("1797000010.000000")]), ["1797000010.000000"])
         self.assertEqual(self.poll([match("1797000010.000000")]), [])

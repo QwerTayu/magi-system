@@ -12,6 +12,7 @@ import queue
 import re
 import threading
 import time
+from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -272,9 +273,20 @@ class GuestLine:
         threading.Thread(target=loop, name="guests", daemon=True).start()
 
 
+def _handle_safe(cfg: Config, slack: Slack, msg: Message) -> None:
+    try:
+        handle(cfg, slack, msg)
+    except Exception:
+        log.exception("答えられませんでした: %s", msg.key)
+
+
 def poll_once(cfg: Config, slack: Slack, me: str, state: State, use_search: bool,
-              guests: GuestLine | None = None) -> bool:
-    """1 回見に行く。検索が使えなくなったら False を返す。"""
+              guests: GuestLine | None = None, owner_pool: Executor | None = None) -> bool:
+    """1 回見に行く。検索が使えなくなったら False を返す。
+
+    owner_pool を渡すと、自分の相談をそこで答え、見回りは止めない
+    （相談が動いているあいだも、次の「@MAGI」を見つけられるようにする）。
+    """
     try:
         found = search_mine(slack, me) if use_search else history_mine(slack, me, cfg.watch_channels, state.since)
     except SlackError as e:
@@ -288,10 +300,10 @@ def poll_once(cfg: Config, slack: Slack, me: str, state: State, use_search: bool
         if msg.user == me:
             log.info("相談を受けました: %s", msg.key)
             state.mark(msg.key)  # 途中で落ちても二重に答えないよう、先に覚える
-            try:
-                handle(cfg, slack, msg)
-            except Exception:
-                log.exception("答えられませんでした: %s", msg.key)
+            if owner_pool is not None:
+                owner_pool.submit(_handle_safe, cfg, slack, msg)
+            else:
+                _handle_safe(cfg, slack, msg)
         elif guests is not None and msg.user:
             state.mark(msg.key)  # 断った投稿も、二度は見ない
             if guests.offer(msg, time.time()):
@@ -309,11 +321,12 @@ def run(cfg: Config) -> None:
     if cfg.guests.enabled:
         guests = GuestLine(cfg, slack)
         guests.start()
+    owner_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="owner")  # 自分の相談は 3 つまで同時に
     log.info("動き始めました（自分: %s、%s 秒ごと、ほかの人: %s）", me, cfg.poll_seconds,
              "ローカルのモデルで答える" if guests else "答えない")
     while True:
         try:
-            if not poll_once(cfg, slack, me, state, use_search, guests):
+            if not poll_once(cfg, slack, me, state, use_search, guests, owner_pool):
                 use_search = False
                 if not cfg.watch_channels:
                     log.error("watch_channels が空なので、見に行く先がありません")
