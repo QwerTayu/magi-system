@@ -323,7 +323,7 @@ def poll_once(cfg: Config, slack: Slack, me: str, state: State, use_search: bool
 
 
 def run(cfg: Config) -> None:
-    slack = Slack(cfg.token_file)
+    slack = Slack(cfg.token_file, prefix=f":{cfg.emoji}: " if cfg.emoji else "")
     me = slack.me()
     state = State(cfg.state_file)
     state.save()

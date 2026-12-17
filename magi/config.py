@@ -49,6 +49,7 @@ class Config:
     context_messages: int
     watch_channels: list[str]
     guests: Guests = Guests()
+    emoji: str = ""  # MAGI の投稿の頭に付ける絵文字の名前（コロンなし）。空なら付けない
     host_name: str = ""  # 使い方に出す、ローカルのモデルを動かすサーバーの名前
 
     def has_soul_file(self, ref: str) -> bool:
@@ -118,5 +119,6 @@ def load(path: Path | None = None) -> Config:
         host_name=raw.get("host_name", ""),
         context_messages=slack.get("context_messages", 30),
         watch_channels=slack.get("watch_channels", []),
+        emoji=slack.get("emoji", "").strip(":"),
         guests=guests,
     )

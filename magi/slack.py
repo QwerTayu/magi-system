@@ -18,7 +18,10 @@ class SlackError(RuntimeError):
 
 
 class Slack:
-    def __init__(self, token_file: Path):
+    prefix = ""  # MAGI の投稿の頭に付ける文字（「:magi: 」など）
+
+    def __init__(self, token_file: Path, prefix: str = ""):
+        self.prefix = prefix
         self._token = token_file.read_text(encoding="utf-8").strip()
         if not self._token.startswith("xoxp-"):
             raise ValueError(f"{token_file} は xoxp- で始まる user token ではありません")
@@ -62,6 +65,7 @@ class Slack:
 
     def post(self, channel: str, thread_ts: str, text: str, blocks: list | None = None) -> str:
         """blocks を付けて投稿する。blocks が受け付けられなければ、text だけで投稿し直す。"""
+        text = self.prefix + text
         if blocks:
             try:
                 r = self.call(
@@ -77,6 +81,7 @@ class Slack:
 
     def upload(self, channel: str, thread_ts: str, filename: str, data: bytes, comment: str) -> str:
         """ファイルをスレッドに投稿し、ファイルの ID を返す。"""
+        comment = self.prefix + comment
         r = self.call("files.getUploadURLExternal", filename=filename, length=len(data))
         req = urllib.request.Request(r["upload_url"], data=data, method="POST")
         with urllib.request.urlopen(req, timeout=60) as resp:

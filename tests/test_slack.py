@@ -33,6 +33,19 @@ class PostTest(unittest.TestCase):
         self.assertEqual(s.calls[1]["text"], "文字")
 
 
+class PrefixTest(unittest.TestCase):
+    def test_prefix_on_posts_and_upload_comments(self):
+        # MAGI の投稿は、頭にカスタム絵文字 :magi: を付ける（2026-12-17）
+        s = FakeSlack(reject_blocks=False)
+        s.prefix = ":magi: "
+        s.post("C1", "1.0", "*MAGI*: 受け付けられません")
+        self.assertEqual(s.calls[0]["text"], ":magi: *MAGI*: 受け付けられません")
+
+    def test_prefixed_posts_are_not_triggers(self):
+        from magi.request import is_trigger
+        self.assertFalse(is_trigger(":magi: <@U1> *MAGI 判定: 可決*"))
+
+
 class DeleteFileTest(unittest.TestCase):
     def test_deletes_share_posts_then_file(self):
         calls = []

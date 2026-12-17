@@ -59,6 +59,7 @@ cooldown_seconds = 180
 max_waiting = 5
 
 [slack]
+emoji = "magi"  # MAGI の投稿の頭に付けるカスタム絵文字（:magi:）。Slack に追加してから使う。空なら付けない
 token_file = "~/.secrets/slack-user-token"
 state_file = "~/.local/state/magi/state.json"
 poll_seconds = 20
